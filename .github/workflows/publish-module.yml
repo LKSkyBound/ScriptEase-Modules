@@ -1,0 +1,44 @@
+name: Publish module index
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: module-release-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Register module in index
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python .github/scripts/publish_module.py
+
+      - name: Validate module index
+        run: python .github/scripts/validate_index.py --index module-index.json --offline
+
+      - name: Commit module-index.json
+        run: |
+          if git diff --quiet -- module-index.json; then
+            echo "module-index.json unchanged"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add module-index.json
+          git commit -m "chore(modules): register ${{ github.event.release.tag_name }}"
+          git push

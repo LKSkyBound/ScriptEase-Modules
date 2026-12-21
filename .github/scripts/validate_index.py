@@ -19,7 +19,7 @@ import urllib.request
 ALLOWED_PREFIX = "https://github.com/LKSkyBound/ScriptEase-Modules/releases/download/"
 REQUIRED = ["id", "name", "version", "download_url", "sha256", "module_type"]
 HEX64 = re.compile(r"^[0-9a-fA-F]{64}$")
-SEMVER = re.compile(r"^\d+\.\d+(\.\d+)?$")
+SEMVER = re.compile(r"^\d+(?:\.\d+){1,3}$")
 
 
 def fail(errors: list[str], msg: str) -> None:
@@ -71,7 +71,7 @@ def validate(index: dict, offline: bool) -> list[str]:
 
         version = str(m["version"])
         if not SEMVER.match(version):
-            fail(errors, f"{label} version 不是 x.y 或 x.y.z：{version}")
+            fail(errors, f"{label} version 不是 2~4 段数字：{version}")
         else:
             ok(f"version {version}")
 
@@ -87,9 +87,10 @@ def validate(index: dict, offline: bool) -> list[str]:
             fail(errors, f"{label} download_url 结构不完整：{url}")
             continue
         tag, filename = parts
-        expected_tag = f"v{version}"
+        declared_tag = m.get("release_tag")
+        expected_tag = str(declared_tag).strip() if declared_tag else f"v{version}"
         if tag != expected_tag:
-            fail(errors, f"{label} tag 应为 {expected_tag}，实际 {tag}")
+            fail(errors, f"{label} tag 应为 {expected_tag}（release_tag 或旧版 v<version>），实际 {tag}")
         else:
             ok(f"tag = {tag}")
         if not filename.lower().endswith(".zip"):

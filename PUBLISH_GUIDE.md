@@ -1,154 +1,199 @@
-# ScriptEase 模块发布指南
+# ScriptEase 官方模块发布指南
 
-> 目标：让「打包 → 上传 Release → 登记索引 → 确认」四步每次都对得上。
-> 发布失败最常见的原因不是代码，而是 **Tag / 资产文件名 / SHA-256 三处不一致**。
+> 当前 2.2.0 阶段只开放**官方/团队模块**。社区自助上传暂缓；投票/自动下架在下一阶段再做。
+> 发布流程是：App 里一键创建 Release → 仓库 Actions 自动校验并更新 `module-index.json`。
+> 唯一还需要手改 `module-index.json` 的是“停更/下架”（第八节）。
 
 ---
 
-## 一、发布前自检（30 秒）
+## 一、一次性配置
 
-- [ ] 项目能在 VS 里 **成功编译**，且存在 `bin\Debug\net8.0-windows\<项目名>.dll`
+### 1. 把仓库文件提交到 `ScriptEase-Modules`
+
+需要这些文件在 `main` 分支：
+
+- `.github/workflows/publish-module.yml`（新增）
+- `.github/scripts/publish_module.py`（新增）
+- `.github/scripts/validate_index.py`（替换旧文件）
+- `.github/workflows/validate-modules.yml`（通常不变）
+- `PUBLISH_GUIDE.md`（更新说明）
+
+App 的“一键发布”会检查 `publish-module.yml` 和 `publish_module.py`；缺了会拒绝创建 Release。
+
+### 2. 打开 Actions 写权限
+
+GitHub 仓库 → Settings → Actions → General → Workflow permissions：
+
+- 选择 **Read and write permissions**
+- 保存
+
+如果 `main` 有分支保护，允许 GitHub Actions 的 `github-actions[bot]` 推送；否则工作流能校验但提交不了 `module-index.json`。
+
+### 3. 创建 GitHub 发布令牌
+
+打开 <https://github.com/settings/personal-access-tokens/new>：
+
+- Resource owner：`LKSkyBound`
+- Repository access：**Only select repositories** → 只选 `ScriptEase-Modules`
+- Permissions：**Contents → Read and write**（其他不需要；Metadata 会自动只读）
+- 生成后复制 token
+
+然后在 ScriptEase Hub：**设置 → GitHub 发布** → 粘贴 → 保存令牌。
+
+令牌只存在本机 `%APPDATA%\ScriptEase`，用 Windows DPAPI 加密；不写日志、不入仓库、不入安装包。不要发给别人。
+
+---
+
+## 二、发布前自检（30 秒）
+
+- [ ] 项目能在 VS 里**成功编译**，且有 `bin\Debug\net8.0-windows\<项目名>.dll`
 - [ ] 模块 UI 至少跑通过一次（工作台「编译运行」或 VS F5）
-- [ ] 版本号是 `x.y.z`，且 **严格大于上一次发布的版本**
-- [ ] 项目文件夹名 = 程序集名（调度器按文件夹名找 DLL）
-- [ ] `manifest.json` 的 `name` 与项目名一致
+- [ ] 版本号是 `x.y.z`（或 `x.y.z.w`），且**严格大于**上次发布版本
+- [ ] 项目文件夹名 = 程序集名 = `manifest.name`
+- [ ] 模块名只用英文字母、数字、`-`、`_`、`.`，且以字母或数字开头
 
 ---
 
-## 二、四步发布
+## 三、发布模块（推荐：一键发布）
 
-### 第 1 步：在调度器点【📦 第一步：打包并生成发布清单】
+1. 打开工作台项目卡片 → 📦 发布。
+2. 填写版本号、一句话简介、更新日志。
+3. 点 **🚀 一键发布**。
 
-工作台 → 项目卡片 → 📦 → 填好版本号 / 简介 / 更新日志 → 点该按钮。
+App 会自动做：
 
-应用会：
+1. 生成 `<模块名>_v<版本>.zip` 并校验包结构（manifest、主 DLL、路径、文件类型、大小）；
+2. 用 GitHub 令牌检查仓库写权限、`publish-module.yml`、`publish_module.py`；
+3. 检查线上索引：不能回退版本，也不能重复 `release_tag`；
+4. 创建 **draft Release**，Tag 为 `<模块id>-v<版本>`（例如 `hellomodule-v1.0.1`）；
+5. 上传 zip，再发布 Release；
+6. 等仓库 Actions 的 `Publish module index` 把新条目写进 `module-index.json`；
+7. 核对 Release 资产 SHA-256、索引条目和 `release_tag`，都通过后才把本地模块标为已发布。
 
-1. 校验版本格式，并确认**大于**上次发布版本；
-2. 检查编译输出目录与主 DLL 是否存在；
-3. 在桌面生成 `<项目名>_v<版本>.zip`；
-4. 计算 SHA-256；
-5. 在项目目录写出 `release-v<版本>.json`（索引条目，含真实哈希）；
-6. 复制到剪贴板，并打开本指南。
-
-**失败提示对照**
-
-| 提示 | 原因 |
-|---|---|
-| 版本号格式不合法 | 请用 `1.0.0` 这种格式 |
-| 版本号必须大于已发布版本 | 改版本号，GitHub 不允许重复 Tag |
-| 找不到编译输出目录 | 还没在 VS 里生成 |
-| 编译目录里找不到主程序集 | 项目名与文件夹名不一致，或编译失败 |
+用户端下一次打开模块列表即可看到新版本；不需要重新下载本体。
 
 ---
 
-### 第 2 步：在网页建 Release（Tag 必须带 v，上传 ZIP）
+## 四、Tag 规则（重要）
 
-打开 <https://github.com/LKSkyBound/ScriptEase-Modules/releases/new>
-
-| 字段 | 必须填成 |
-|---|---|
-| Tag | **`v1.0.0`**（带 `v`，与版本号完全一致，大小写敏感） |
-| Target | `main` |
-| Title | 随意 |
-| 附件 | 桌面上那个 zip，**原样上传，不要改名** |
-
-点 **Publish release**。
-
-> ⚠️ Tag 漏 `v`、大小写不同、资产被改名，都会让后面的确认失败。
+- 新发布统一使用：`<模块id>-v<版本>`，示例：`hellomodule-v1.0.1`。
+- 历史上 HelloModule 的 `v1.0.0` 保留；旧索引条目仍然有效。
+- 不再使用全局 `v1.0.0`：不同模块都发 1.0.0 会撞 GitHub Tag，这是旧方案不能开放多模块的原因。
+- 模块 id = 项目名/文件夹名小写；只允许英文字母、数字、`-`、`_`、`.`，且以字母或数字开头。
+- 模块名、主程序集名、`manifest.name` 必须一致；zip 名为 `<模块名>_v<版本>.zip`。
 
 ---
 
-### 第 3 步：把生成的 JSON 粘贴进 module-index.json 并提交
+## 五、仓库 Actions 会检查什么
 
-打开仓库里的 `module-index.json`：
+`publish-module.yml` 只处理 `<id>-v<version>` 的 Release；应用本体的 `v2.2.0` 等 Release 会自动跳过。
 
-- **首次发布**：把 `release-v<版本>.json` 的内容追加到 `modules` 数组里；
-- **更新已有模块**：找到同 `id` 的旧条目，**整条替换**（不要追加第二条）。
+它从 Release 的 zip 读取 `manifest.json`，检查：
 
-注意数组元素之间的逗号，粘贴后确认 JSON 仍然合法。
+- 包内必须有 `manifest.json`，且 JSON 合法；
+- `manifest.name`、`manifest.version` 与 Tag、zip 文件名一致；
+- 必须有 `<name>.dll`；
+- 不允许 `ScriptEase.SDK.dll`；
+- 不允许路径穿越/绝对路径/盘符；
+- 文件类型只允许模块包常用的 DLL/PDB/JSON/图片/文本/配置/字体；
+- 文件数量、单文件大小、解压总大小有限制；
+- 计算 zip 的 SHA-256，写入索引；
+- 保留原有 `downloads` 计数；同 id 条目替换，不追加；
+- 新版本号必须大于线上版本；
+- 索引自动加入 `release_tag`、`author`、`official` 等字段；
+- 提交前再跑一遍 `validate_index.py --offline`，确保新索引不会把仓库 CI 弄红。
 
-提交后，GitHub Actions 会自动运行 **Validate module index**，检查字段、Tag、资产名、大小、SHA-256 是否与 Release 一致。
-
-> `id` 由应用按「项目名小写」生成，**不要手改**——确认步骤会按这个 id 去索引里找。
-
----
-
-### 第 4 步：回调度器点【✅ 第二步：我已在网页发布，确认完成】
-
-应用会依次核对：
-
-1. Tag 是否为 `v<版本>`；
-2. 该 Release 下是否有同名资产；
-3. 资产字节数是否与本地一致；
-4. GitHub 返回的 `digest` 是否与本地 SHA-256 一致；
-5. **线上索引里是否已有匹配条目**（id、版本、哈希、文件名）。
-
-**五项全过**才会写入 `last_published_version`、把项目标记为已发布，并再次生成索引条目。
-任何一项不过，界面会用红字指出**具体是哪一项**，不会误标为已发布。
-
-> 刚提交索引后马上点确认，可能读到 CDN 缓存的旧内容。报「索引未同步」时等 1–5 分钟再点一次。
+发布工作流完成会提交 `module-index.json`，由 `github-actions[bot]` 完成，不需要手粘贴 JSON。
 
 ---
 
-## 三、故障对照表
+## 六、手动兜底
 
-| 现象 | 最可能原因 | 怎么处理 |
-|---|---|---|
-| 确认时「没有找到 Tag」/ 下载 404 | Tag 漏 `v`、大小写不一致 | 看 Release 页的 Tag，必须与版本号完全对应 |
-| 「该 Release 下找不到资产」 | 上传时改了文件名 | 重新上传，文件名保持 `<项目名>_v<版本>.zip` |
-| 「资产大小不一致」 | 传了别的包 / 上传未完成 | 重新上传桌面上那个 zip |
-| 「SHA-256 不一致」 | 索引里是手写的旧哈希，或传错包 | 用应用生成的条目替换，不要手写 |
-| 「索引未同步」 | 还没提交索引，或 CDN 缓存 | 先提交索引；等几分钟再点确认 |
-| CI 报 `sha256 不是 64 位十六进制` | 索引里是占位符/中文 | 用 `release-v<版本>.json` 的内容 |
-| CI 报 `size_kb 非正整数` | 包小于 1KB，几乎肯定是空包 | 检查 zip 里有没有 DLL |
-| CI 报 `can't open file .github/scripts/validate_index.py` | 脚本被挪走 | 保持在 `.github/scripts/` 下 |
-| 客户端「没有提供有效的 SHA-256」 | 索引条目缺哈希 | 同上，用应用生成的条目 |
-| 客户端「包内没有可加载的 DLL」 | 上传的是空包（常见 332 字节） | 解压确认，重新打包 |
+没有配置令牌或一键发布出问题时，可以点 **📦 仅打包**，然后：
+
+1. 打开 <https://github.com/LKSkyBound/ScriptEase-Modules/releases/new>；
+2. Tag 填 `<模块id>-v<版本>`，Target 填 `main`；
+3. 上传桌面生成的 `<模块名>_v<版本>.zip`；
+4. 点 Publish release；
+5. 回 App 点 **✅ 手动确认**。
+
+仓库 Actions 会自动更新索引。**新版本发布时不要手改 `module-index.json`**，否则可能和 Actions 的提交冲突。
 
 ---
 
-## 四、更新已有模块
+## 七、并发注意
 
-1. 改代码 → 在 VS 里重新编译；
-2. 把版本号改成**更大**的（例如 `1.0.1`）；
-3. 重复上面四步；
-4. 索引里**替换**同 `id` 的旧条目，不要新增第二条。
-
-用户侧：已安装页会出现橙色「可更新」角标，下载页按钮变成「更新」。
+**一次只发布一个模块。** 等 App 显示成功（或 Actions 的 `Publish module index` 跑完）再发下一个。
+两个模块的 Release 同时触发 Actions 时，后一个提交可能遇到 `module-index.json` 的 Git 推送冲突而失败；
+这不是版本号问题，重跑失败的工作流或重新点手动确认即可。
 
 ---
 
-## 五、停更（下架但保留下载）
+## 八、停更（下架但保留下载）
 
-1. 工作台删除已发布项目 → 会**二次确认**；
-2. 应用在桌面生成 `<项目名>-archived.json`（并复制到剪贴板）；
-3. 用它替换索引里对应的整条；
+这是目前**唯一**需要手动改 `module-index.json` 的地方：
+
+1. 工作台删除已发布项目 → 会两次确认；
+2. App 在桌面生成 `<项目名>-archived.json`（保留原下载地址和哈希，只加 `"status": "archived"`）；
+3. 用这个条目替换 `module-index.json` 里同 `id` 的整条；
 4. **不要删除 `download_url` / `sha256`**——老用户和新用户都还能下载。
 
-客户端会在卡片上显示「已停更」标签。
+操作前先在 GitHub Desktop 里 **Pull**，确保本地克隆是最新的，避免覆盖 Actions 刚写的索引。
+提交后等仓库的 `Validate module index` 变绿。客户端会在卡片上显示「已停更」标签。
+
+> 如果 App 没找到发布记录，手动在对应条目里加一行 `"status": "archived"` 也可以；不要手动改其它字段。
 
 ---
 
-## 六、索引字段速查
+## 九、索引字段速查
 
 | 字段 | 说明 |
 |---|---|
 | `id` | 项目名小写，唯一；更新时用它匹配 |
 | `name` | 显示名 |
-| `author` | 作者 |
+| `author` | 作者，来自 `manifest.author` |
 | `description` | 一句话简介 |
-| `version` | 必须等于 Release Tag 去掉 `v` |
-| `download_url` | `https://github.com/LKSkyBound/ScriptEase-Modules/releases/download/v<版本>/<文件名>` |
+| `version` | 版本号 |
+| `release_tag` | 新发布为 `<id>-v<版本>`；旧条目可没有 |
+| `download_url` | `https://github.com/LKSkyBound/ScriptEase-Modules/releases/download/<release_tag>/<文件名>` |
 | `sha256` | 64 位十六进制，必须与资产一致 |
 | `module_type` | `active` / `passive` |
-| `official` | 官方模块才为 `true`，测试/社区模块填 `false` |
-| `size_kb` | 资产字节数 / 1024（应用自动生成，别手改） |
+| `official` | 官方模块为 `true`；测试/社区模块为 `false` |
+| `size_kb` | 资产字节数 / 1024，最小 1（Actions 自动写，别手改） |
 | `downloads` | 下载计数 |
-| `status` | 停更时填 `archived`（其余情况省略） |
+| `status` | 停更时填 `archived`（其余省略） |
 
 ---
 
-## 七、本地自检
+## 十、现在的边界
+
+- 社区作者上传、社区投票/踩、自动下架：**本版本不启用**，等下一阶段单独设计/上线。
+- 一键发布只给拥有 `ScriptEase-Modules` 写权限的官方/团队使用。
+- 模块代码仍在调度器进程内加载；本版本只做“官方/信任发布”，不等于社区任意代码安全。
+- 发布前仍需确认模块能编译、UI 能运行；Actions 校验结构和完整性，不代替功能测试。
+
+---
+
+## 十一、排错
+
+| 现象 | 最可能原因 | 处理 |
+|---|---|---|
+| 提示未配置 GitHub 发布令牌 | 设置里没保存 | 设置 → GitHub 发布 → 粘贴 fine-grained PAT |
+| 一键发布提示没有写权限 | token 没选对仓库/Contents 读写 | 重新创建只授权 ScriptEase-Modules 的 token |
+| 提示仓库没有 publish-module.yml | 仓库文件还没提交 | 按第一节提交，确保在 main |
+| Release 已发布但索引 3 分钟没更新 | Actions 没跑/失败/分支保护 | 打开仓库 Actions 查看 `Publish module index` |
+| Actions 报 push 失败 | main 分支保护或 Actions 权限只读 | 允许 Actions 写权限/允许机器人推送 |
+| 提示索引里 `release_tag` 不一致 | 用旧版手动索引或版本重复 | 等 Actions 更新；新发布不要手写旧格式 |
+| 模块名不合 Tag 规则 | 项目名含空格/中文等 | 改项目文件夹名和程序集名，仅用英文字母数字 `-_.` |
+| 版本号必须大于已发布版本 | 填了旧版本 | 提高版本号；旧条目不能覆盖重发 |
+| 找不到编译输出目录 / 主程序集 | 没在 VS 里生成，或项目名与文件夹不一致 | 重新编译并确认文件夹名=程序集名 |
+| `sha256 不是 64 位十六进制` | 索引里是占位符/中文 | 用 App/动作写入的条目，不要手写 |
+| 客户端「没有提供有效的 SHA-256」 | 索引条目缺哈希或旧版本 | 重新发布并等 Actions 写入 |
+| 客户端「包内没有可加载的 DLL」 | 上传的是空包（常见 332 字节） | 解压确认，重新打包 |
+
+---
+
+## 十二、本地自检
 
 ```bash
 # 静态检查（不需要联网）
@@ -158,16 +203,17 @@ python .github/scripts/validate_index.py --index module-index.json --offline
 python .github/scripts/validate_index.py --index module-index.json
 ```
 
-两者都必须以退出码 `0` 结束，索引才算可发布。
+两者都必须以退出码 `0` 结束，索引才算可发布。本地网络访问 GitHub 不稳定时，至少保证离线检查通过。
 
 ---
 
-## 八、发布检查清单（提交索引前）
+## 十三、发布后检查清单
 
-- [ ] `version` = Release Tag 去掉 `v`
+- [ ] `version` = Release Tag 的版本部分
+- [ ] `release_tag` = `<id>-v<version>`
 - [ ] `download_url` 里的文件名 = 实际上传的文件名
-- [ ] `sha256` 与应用生成的一致（不要手写）
+- [ ] `sha256` 与 App 生成的一致（不要手写）
 - [ ] 同 `id` 只有一条（更新就替换，不追加）
 - [ ] `official` 按实际身份填写
-- [ ] 本地 `validate_index.py` 返回 0
-- [ ] 提交后 Actions 的 **Validate module index** 是绿色
+- [ ] Actions 的 `Publish module index` 成功
+- [ ] 仓库 CI 的 **Validate module index** 是绿色
